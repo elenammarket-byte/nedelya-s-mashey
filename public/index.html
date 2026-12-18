@@ -153,19 +153,25 @@ const stores=['Магнит','Пятёрочка','Перекрёсток','Ле
 const options=stores,today=()=>new Date(Date.now()+10800000).toISOString().slice(0,10)
 if(!stores.includes(s.store)){s.store='';s.plan=[]}
 let feed=window.NN||{}
-function offers(store){
-if(feed.day!==today())return {}
-return feed.items[store]||{}}
+const cities=['Нижний Новгород','Москва','Санкт-Петербург']
+const previous=()=>new Date(Date.now()-21*3600000).toISOString().slice(0,10)
+function permitted(v,x){return !!v&&(v.until>=today()||!!x.history&&v.until===previous()&&v.url.includes('shopoclick.ru/'))}
+function rawOffers(n,x){return feed.cities?.[x.city]?.[n]||(x.city===cities[0]?feed.items?.[n]:null)||{}}
+function offers(store,x=draft){return Object.fromEntries(Object.entries(rawOffers(store,x)).filter(([,v])=>permitted(v,x)))}
 function loadPrices(x){
 x.pack={};x.prices={};x.sources={};x.strict=true;x.at=feed.at
-for(let n of stores.includes(x.store)?[x.store]:[])for(let [k,v] of Object.entries(offers(n))){
-if(!keys.includes(k)||v.until<today()||!v.price||!v.size)continue
+for(let n of stores.includes(x.store)?[x.store]:[])for(let [k,v] of Object.entries(offers(n,x))){
+if(!keys.includes(k)||!v.price||!v.size)continue
 let size=v.size
 if(!x.sources[k]||v.price/size<x.prices[k]/x.pack[k]){x.pack[k]=size;x.prices[k]=v.price;x.sources[k]={...v,store:n}}}}
-function fresh(x,k){return feed.day===today()&&x.at===feed.at&&x.sources?.[k]?.until>=today()&&x.prices[k]>0}
+function fresh(x,k){return x.at===feed.at&&permitted(x.sources?.[k],x)&&x.prices[k]>0}
 function source(x,k){let v=x.sources[k];return v?esc(v.store)+' · <a target="_blank" rel="noopener" href="'+esc(v.url)+'">'+esc(v.name)+'</a> · '+(v.url.includes('proshoper')?'акция до '+v.until:'каталог '+v.until):'нет цены'}
-function statusLine(){return feed.day===today()?'Нижний Новгород · загрузка '+new Date(feed.at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК. Цены каталогов могут отличаться в отдельных магазинах. '+(feed.failures?'Часть страниц недоступна.':''):'Загружаем цены за сегодня. Если они ещё недоступны, попробуй позже.'}
-function catalog(x){return '<h2>'+esc(x.store)+'</h2><p>'+statusLine()+'</p>'+Object.keys(x.sources).sort().map(k=>'<article><b>'+foodName(k)+' · '+money(unit(k,x))+'</b><br>'+source(x,k)+'</article>').join('')}
+function statusLine(){return 'Источники — <a href="https://shopoclick.ru/about" target="_blank" rel="noopener">Шопоклик</a> и <a href="https://proshoper.ru/" target="_blank" rel="noopener">Прошопер</a>. Цены сети по городу могут отличаться от цен в конкретном магазине.'}
+function dateNotice(x){
+let values=Object.values(rawOffers(x.store,x)),now=values.filter(v=>v.until>=today()).length,old=values.filter(v=>v.until===previous()&&v.url.includes('shopoclick.ru/')).length
+return '<small>'+esc(x.city)+' · '+today().split('-').reverse().join('.')+' · позиций с действующими ценами — '+now+'</small>'+(old?'<label><input style="display:inline;width:auto" type=checkbox '+(x.history?'checked':'')+' onchange="draft.history=this.checked;show(12,true)"> Использовать также цены за '+previous().split('-').reverse().join('.')+' ('+old+')</label>':'')+(x.history&&old?'<b>В расчёте могут быть вчерашние цены</b>':'')
+}
+function catalog(x){let y={...x,history:true};loadPrices(y);return '<h2>'+esc(y.store)+' · '+esc(y.city)+'</h2><p>'+statusLine()+'</p>'+[false,true].map(old=>{let rows=Object.keys(y.sources).filter(k=>(y.sources[k].until<today())===old).sort();return rows.length?'<h3>'+(old?'Архив за '+previous():'Действующие цены')+'</h3>'+rows.map(k=>'<article><b>'+foodName(k)+' · '+money(unit(k,y))+'</b><br>'+source(y,k)+'</article>').join(''):''}).join('')+(!Object.keys(y.sources).length?'Каталог пока недоступен. Все рецепты открываются без цен.':'')}
 function openEdit(i){edit={store:options[i]};loadPrices(edit);show(19)}
 function packText(k,x=s){return measure(k,x.sources[k].size)}
 const allergies=[[],[],['Арахис'],['Яйца'],['Мука','Паста','Кускус','Хлеб','Овсянка'],['Тофу'],[],['Тунец'],[],['Йогурт','Творог','Фета','Молоко','Сыр','Сметана','Кефир','Сливочное','Кремсыр']]
@@ -248,23 +254,25 @@ if(page===3&&!d.meals.length||page===4&&!d.week.length)return alert('Выбер�
 if(page===12)return commit()
 show(page+1)}
 function commit(){
-if(preview?.plan&&(draft.at!==feed.at||feed.day!==today()))return show(12);if(preview?.plan){let g=preview.plan.reduce((h,id)=>plus(h,recipes[id],draft),{});if(bill(g,draft)>draft.budget||Object.keys(g).some(k=>qty(k,g[k],draft)&&draft.sources[k]?.store!==draft.store))return show(12)}
+if(preview?.plan&&(draft.at!==feed.at||Object.values(draft.sources).some(v=>!permitted(v,draft))))return show(12);if(preview?.plan){let g=preview.plan.reduce((h,id)=>plus(h,recipes[id],draft),{});if(bill(g,draft)>draft.budget||Object.keys(g).some(k=>qty(k,g[k],draft)&&draft.sources[k]?.store!==draft.store))return show(12)}
 if(!preview?.plan)return alert(preview?.error||'Укажи бюджет')
 s=structuredClone(draft);s.plan=preview.plan;save();app.innerHTML='<center><h1>👩‍🍳</h1><h2>Собираем твою неделю</h2>✓ Рецепты подобраны<br>✓ Упаковки посчитаны<br>✓ Бюджет проверен</center>';setTimeout(()=>show(13),450)}
 function planner(){
 let d=draft
-return `<div class=work><div><span class=stamp>НИЖНИЙ НОВГОРОД　/　КУХОННЫЙ БЛОКНОТ</span><h1>Неделя с Машей</h1><img alt="Паста с томатами" src="food3.png">
-<label>Где покупаем?<select onchange="draft.store=this.value;estimate()"><option value="">Выбери один магазин</option>${stores.map(n=>'<option '+(n===d.store?'selected':'')+'>'+n+'</option>').join('')}</select></label>
+return `<div class=work><div><span class=stamp>КУХОННЫЙ БЛОКНОТ</span><h1>Неделя с Машей</h1><img alt="Сырники со сметаной и ягодами к завтраку" src="syrniki.png" style="height:auto;aspect-ratio:3/2;object-fit:contain;border-radius:20px">
+<div class=tabs>${go('Все рецепты · '+recipes.length,20)}${btn('Цены магазина','if(draft.store){loadPrices(draft);edit=draft;show(18)}else document.querySelector(&quot;#shopSelect&quot;).focus()')}</div>
+<label>Город<select onchange="draft.city=this.value;draft.history=false;show(12,true)">${cities.map(c=>'<option '+(c===d.city?'selected':'')+'>'+c+'</option>').join('')}</select></label>
+<label>Где покупаем?<select id=shopSelect onchange="draft.store=this.value;draft.history=false;show(12,true)"><option value="">Выбери один магазин</option>${stores.map(n=>'<option '+(n===d.store?'selected':'')+'>'+n+'</option>').join('')}</select></label>
 <label>Бюджет на неделю, ₽<input type=number min=1 id=amount value="${d.budget}" oninput="draft.budget=+this.value;estimate()"></label><div class=tabs>${[1500,3000,5000].map(v=>btn(money(v),'draft.budget='+v+';show(12,true)')).join('')}</div>
 ${counter('adult','Взрослые',1).replaceAll('show(2,true)','show(12,true)')}
-<small>${d.kids} дет. · ${d.week.length} дн. · ${d.meals.join(', ')} · по ${d.mult} порц.</small><div class=tabs>${go('Семья, вкусы и запасы',2)+go('Все рецепты',20)}${s.plan.length?go('Сохранённое меню',13):''}</div><small>${statusLine()}</small></div><div class=paper id=estimate aria-live=polite></div></div>`}
+<small>${d.kids} дет. · ${d.week.length} дн. · ${d.meals.join(', ')} · по ${d.mult} порц.</small><div class=tabs>${go('Семья, вкусы и запасы',2)}${s.plan.length?go('Сохранённое меню',13):''}</div><small>${statusLine()}</small></div><div class=paper id=estimate aria-live=polite></div></div>`}
 function estimate(){
 let d=draft,el=document.querySelector('#estimate')
 preview=d.store&&d.budget>0?solve(d):null
-el.innerHTML='<span class=stamp>ЧЕК НА НЕДЕЛЮ</span><h2>'+ (d.store||'Список покупок')+'</h2>'
-if(!preview?.plan){el.innerHTML+='<p>'+(preview?.error||(d.store?'Введи бюджет.':'Выбери магазин и укажи сумму. Здесь появятся упаковки, стоимость покупок и блюда по дням.'))+'</p>'+(d.store?btn('Посмотреть цены','loadPrices(draft);edit=draft;show(18)'):'');return}
+el.innerHTML='<span class=stamp>ЧЕК НА НЕДЕЛЮ</span><h2>'+ (d.store||'Список покупок')+'</h2>'+(d.store?dateNotice(d):'')
+if(!preview?.plan){if(d.store&&!Object.keys(d.sources).length){el.innerHTML+='<p>На сегодня нет подтверждённых цен этой сети в выбранном городе. Каталог рецептов доступен без цен.</p>';return}el.innerHTML+='<p>'+(preview?.error||(d.store?'Введи бюджет.':'Выбери магазин и укажи сумму. Здесь появятся упаковки, стоимость покупок и блюда по дням.'))+'</p>'+(d.store?btn('Посмотреть цены','loadPrices(draft);edit=draft;show(18)'):'');return}
 let g=preview.plan.reduce((h,id)=>plus(h,recipes[id],d),{}),v=bill(g,d),n=d.meals.length
-el.innerHTML+='<div class=row><strong>'+money(v)+'</strong> из '+money(d.budget)+'</div><small>Останется '+money(d.budget-v)+' · Приёмов пищи за неделю — '+preview.plan.length+'</small>'+btn('Открыть меню и рецепты','commit()','go')+'<h3>Что купить</h3>'+Object.keys(g).filter(k=>qty(k,g[k],d)).map(k=>'<div class=row><div>'+foodName(k)+'<small>'+qty(k,g[k],d)+' уп. × '+packText(k,d)+'</small></div><b>'+money(qty(k,g[k],d)*unit(k,d))+'</b></div>').join('')+'<h3>Что приготовить</h3>'+d.week.map((w,i)=>'<details '+(!i?'open':'')+'><summary>'+week[w]+'</summary>'+preview.plan.slice(i*n,(i+1)*n).map((id,j)=>'<p><b>'+d.meals[j]+'</b> · '+recipes[id].title+'</p>').join('')+'</details>').join('')+btn('Другой вариант','estimate()')}
+el.innerHTML+='<div class=row><strong>'+money(v)+'</strong> из '+money(d.budget)+'</div><small>Останется '+money(d.budget-v)+' · Приёмов пищи за неделю — '+preview.plan.length+'</small>'+btn('Открыть меню и рецепты','commit()','go')+'<h3>Что купить</h3>'+Object.keys(g).filter(k=>qty(k,g[k],d)).map(k=>'<div class=row><div>'+foodName(k)+'<small>'+qty(k,g[k],d)+' уп. × '+packText(k,d)+' · '+source(d,k)+'</small></div><b>'+money(qty(k,g[k],d)*unit(k,d))+'</b></div>').join('')+'<h3>Что приготовить</h3>'+d.week.map((w,i)=>'<details '+(!i?'open':'')+'><summary>'+week[w]+'</summary>'+preview.plan.slice(i*n,(i+1)*n).map((id,j)=>'<p><b>'+d.meals[j]+'</b> · '+recipes[id].title+'</p>').join('')+'</details>').join('')+btn('Другой вариант','estimate()')}
 function quiz(p){
 let d=draft,body=''
 switch(p){
@@ -287,8 +295,8 @@ return `<article class=row>${photo(id)}<details><summary><b>${s.meals[i%s.meals.
 function other(){draft=structuredClone(s);preview=solve(draft);if(preview.plan)commit();else alert(preview.error)}
 function vote(id,v){s.votes[id]=v;save();deck++;show(14)}
 function result(p){
-if(s.at!==feed.at||feed.day!==today()){draft=structuredClone(s);return '<h2>Проверь новые цены</h2>'+statusLine()+go('Пересчитать',12)}let g=basket(),total=bill(g),list=Object.keys(g),n=s.meals.length
-let body='<div class=row><strong>Неделя с Машей</strong>'+btn('Изменить бюджет','start()')+'</div><small>'+esc(s.city)+' · '+s.store+' · '+(list.every(k=>fresh(s,k))?'цены каталогов':'нужно обновить план')+'</small>'
+if(s.at!==feed.at||Object.values(s.sources).some(v=>!permitted(v,s))){draft=structuredClone(s);return '<h2>Проверь новые цены</h2>'+statusLine()+go('Пересчитать',12)}let g=basket(),total=bill(g),list=Object.keys(g),n=s.meals.length
+let body='<div class=row><strong>Неделя с Машей</strong>'+btn('Изменить бюджет','start()')+'</div><small>'+esc(s.city)+' · '+s.store+' · '+(list.every(k=>fresh(s,k))?(list.some(k=>s.sources[k].until<today())?'есть цены за '+previous():'цены каталогов'):'нужно обновить план')+'</small>'
 if(p===13)body+=`<div class=hero>Твоя неделя готова<h1>${money(total)}</h1>из ${money(s.budget)} · ${s.store}<p>Осталось ${money(s.budget-total)} · Позиций ${list.length} · Порций ${s.plan.length*s.mult*(s.adult+s.kids)}</p></div><div class=grid>${go('🛒 Покупки',15)+btn('Другой вариант','other()')}</div>`+s.week.map((w,d)=>{let ids=s.plan.slice(d*n,(d+1)*n);return '<h3>'+week[w]+'<small>'+ids.reduce((a,id)=>a+kcal(recipes[id]),0)+' ккал за выбранные блюда · стандартные порции</small></h3>'+ids.map((id,j)=>card(id,d*n+j)).join('')}).join('')+btn('Печать / PDF','print()')+'<p>Иллюстрации примерные. Крупы указаны сухими, курица готовая, бобовые кроме чечевицы и тунец консервированные. Сверяй состав с упаковкой.</p>'
 if(p===14){let a=s.meals.flatMap(m=>pool(m)).filter((r,i,a)=>a.indexOf(r)===i),r=a[deck%a.length];body+='<h2>Знакомство</h2><div class=deck>'+photo(r.id)+'<h3>'+r.title+'</h3>'+r.method+'</div><div class=grid>'+btn('Не моё','vote('+r.id+',-1)')+btn('Нравится','vote('+r.id+',1)','on')+'</div><p>Оценки учитываются при следующей сборке.</p>'+btn('Обновить план','other()','go')}
 if(p===15)body+='<h2>Покупки · '+money(total)+'</h2><p>Лимит '+money(s.budget)+' · остаток '+money(s.budget-total)+'</p>'+list.map(k=>`<article><b>${foodName(k)} · ${money(qty(k,g[k])*unit(k))}</b><br>${qty(k,g[k])} уп. × ${packText(k)} · ${money(unit(k))} за уп.<small>Остаток после готовки ${measure(k,qty(k,g[k])*size(k)+(s.stock[k]||0)-g[k])} · ${source(s,k)}</small><details><summary>Что приготовить</summary>${s.plan.map((id,i)=>{let r=recipes[id];return r.g[k]?'<p>'+week[s.week[Math.floor(i/n)]]+' · '+r.title+' · '+measure(k,amountOf(k,r.g[k]*s.n))+'</p>':''}).join('')}</details></article>`).join('')+btn('Скачать список','download()','go')+btn('PDF','print()')
@@ -297,11 +305,11 @@ if(p===17)body+='<h2>Мой профиль</h2><article>Взрослых · '+s.
 return '<div class=tabs>'+['Меню','Вкусы','Чек','Цены','Семья'].map((t,i)=>btn(t,'show('+(13+i)+')',p===13+i?'on':'')).join('')+'</div>'+body}
 function library(){
 loadPrices(draft)
-return `<div class=library>${go('← К плану',12)}<h2>Рецепты Маши · ${recipes.length}</h2><small>Ингредиенты на стандартную порцию. Состав и фасовку сверяй с упаковкой. Фотографии иллюстративные.</small><input type=search placeholder="Найди блюдо или продукт" oninput="filterBook()" id=searchFood><select onchange="filterBook()" id=network><option value="">Все рецепты</option>${stores.map(n=>'<option '+(draft.store===n?'selected':'')+'>'+n+'</option>').join('')}</select><p id=found></p>${recipes.map(r=>'<article class=row>'+photo(r.id)+'<details><summary>'+r.title+'<small>'+r.time+' мин · '+kcal(r)+' ккал</small></summary><p>'+Object.entries(r.g).map(([k,v])=>foodName(k)+' '+measure(k,+v)).join(', ')+'</p>'+r.method+'</details></article>').join('')}</div>`}
+return `<div class=library>${go('← К плану',12)}<h2>Рецепты Маши · ${recipes.length}</h2><small>Фильтр по магазинам — ${esc(draft.city)}. Ингредиенты на стандартную порцию. Состав и фасовку сверяй с упаковкой. Фотографии иллюстративные.</small><input type=search placeholder="Найди блюдо или продукт" oninput="filterBook()" id=searchFood><select onchange="filterBook()" id=network><option value="">Все рецепты</option>${stores.map(n=>'<option>'+n+'</option>').join('')}</select><p id=found></p>${recipes.map(r=>'<article class=row>'+photo(r.id)+'<details><summary>'+r.title+'<small>'+r.time+' мин · '+kcal(r)+' ккал</small></summary><p>'+Object.entries(r.g).map(([k,v])=>foodName(k)+' '+measure(k,+v)).join(', ')+'</p>'+r.method+'</details></article>').join('')}</div>`}
 function filterBook(){
 let q=document.querySelector('#searchFood').value.toLowerCase(),n=document.querySelector('#network').value,o=offers(n),count=0
 document.querySelectorAll('.library article').forEach((el,i)=>{el.hidden=!el.textContent.toLowerCase().includes(q)||!!n&&Object.keys(recipes[i].g).some(k=>!o[k]);if(!el.hidden)count++})
-document.querySelector('#found').textContent='Найдено блюд · '+count+(n?' с ценами на все ингредиенты':'')}
+document.querySelector('#found').textContent='Найдено блюд · '+count+(n?' с ценами на все ингредиенты. Чтобы увидеть все 89 блюд, выбери «Все рецепты».':'')}
 function show(p,keep=false){
 if(!p||p===1){draft=structuredClone(s);p=12}
 page=p;app.innerHTML=p===20?library():p===12?planner():p<=11?quiz(p):p>=18?catalog(edit)+'<footer>'+go('Назад',p===18?12:16)+'</footer>':result(p)
@@ -313,6 +321,7 @@ onbeforeprint=()=>{closed=[...document.querySelectorAll('details:not([open])')];
 onafterprint=()=>closed.forEach(d=>d.open=false)
 async function sync(){
 if(location.protocol==='file:')return
-try{let freshData=await (await fetch('./prices.json',{cache:'no-store'})).json();if(freshData.at&&freshData.at!==feed.at){feed=freshData;if(page!==14)show(page,true)}}catch{}}
+try{let freshData=await (await fetch('./prices.json',{cache:'no-store'})).json();if(freshData.cities&&freshData.at>(feed.at||0)){feed=freshData;if(page===12)show(page,true);if(page===20)filterBook()}}catch{}}
 show(0);sync();setInterval(sync,600000)</script></html>
+
 

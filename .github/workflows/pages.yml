@@ -15,7 +15,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -28,7 +28,7 @@ jobs:
         if: github.event_name != 'push'
         run: |
           curl -fsSL --max-time 25 https://elenammarket-byte.github.io/nedelya-s-mashey/prices.json -o previous.json || true
-          node -e "try {const d=require('./previous.json');if(d.version===4&&d.items)require('fs').writeFileSync('public/prices-nn.js','window.NN='+JSON.stringify(d).replaceAll('<','\\\\u003c'))}catch{}"
+          node -e "try {const d=require('./previous.json');if(d.version===5&&d.cities)require('fs').writeFileSync('public/prices-nn.js','window.NN='+JSON.stringify(d).replaceAll('<','\\\\u003c'))}catch{}"
       - name: Update catalogues
         if: github.event_name != 'push'
         run: node update.cjs
@@ -38,4 +38,5 @@ jobs:
       - run: sleep 8
       - uses: actions/deploy-pages@v5
         id: deploy
+
 

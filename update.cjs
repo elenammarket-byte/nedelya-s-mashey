@@ -37,15 +37,15 @@ function put(items,name,price,url,weight,g,until){
  let size=Number(m[1]||1)*Number(m[2].replace(',','.'))*(/^(кг|л)$/.test(m[3])?1000:1)
  if(!size||size>2200||(/л/.test(m[3])!==['Молоко','Кефир','Масло'].includes(k)))return
  let old=items[k]
- if(!old||price/size<old.price/old.size)items[k]={name,price,size,url,until}
+ if(!old||old.until<day()&&until>=day()||(old.until>=day())===(until>=day())&&price/size<old.price/old.size)items[k]={name,price,size,url,until}
 }
-function shop(t,url,g,items){
+function shop(t,url,g,items,city){
  let stamp=t.match(/Цены обновлены (\d\d)\.(\d\d)\.(\d{4})/)
- if(!stamp||stamp.slice(1).reverse().join('-')!==day()||!/<title>[^<]*Нижнем Новгороде/i.test(t))return
- for(let [,w,p,n] of t.matchAll(/<tr data-v="([^"]*)"[^>]*data-p="([\d.]+)"[^>]*data-s="([^"]+)"/g))put(items,n,+p,url,w||n.match(/\d+ шт/)?.[0]||'',g,day())
+ const date=stamp?.slice(1).reverse().join('-');if(!date||date<yesterday||date>day()||!t.match(/<title>[^<]+/i)?.[0].includes(city))return
+ for(let [,w,p,n] of t.matchAll(/<tr data-v="([^"]*)"[^>]*data-p="([\d.]+)"[^>]*data-s="([^"]+)"/g))put(items,n,+p,url,w||n.match(/\d+ шт/)?.[0]||'',g,date)
 }
-function promo(t,url,items){
- if(!/<title>[^<]*Нижний Новгород/.test(t))return
+function promo(t,url,items,city){
+ if(!t.match(/<title>[^<]+/i)?.[0].includes(city))return
  let m=t.match(/с (\d+) ?([а-я]+)? по (\d+) ([а-я]+) (\d{4})/i)
  if(!m)return
  let month=v=>'января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ').indexOf(v)+1
@@ -56,30 +56,34 @@ function promo(t,url,items){
  let n=part.match(/class="product__name">\s*([^<]+)</)?.[1]?.trim(),p=part.match(/class="product__price-new">(\d+)<span[^>]*>(\d\d)</)
  if(p&&n)put(items,n,Number(p[1]+'.'+p[2]),url,n,'',until)
  }}
+const yesterday=new Date(Date.now()-21*3600000).toISOString().slice(0,10)
 let data={},running
 try{data=JSON.parse(fs.readFileSync(cache,'utf8').split('window.NN=')[1])}catch{}
 async function update(){
- let fresh={},jobs=[]
+ let cities={},jobs=[]
+ for(const [city,loc,prefix] of [['Нижний Новгород','Нижнем Новгороде','nn.'],['Москва','Москве',''],['Санкт-Петербург','Санкт-Петербурге','spb.']]){
+ let fresh=cities[city]={}
  for(let [i,slug] of slugs.entries()){
  let items=fresh[networks[i]]={}
- jobs.push(['https://nn.proshoper.ru/actions/'+(i?slug:'magnit-magazin')+'/',t=>promo(t,'https://nn.proshoper.ru/actions/'+(i?slug:'magnit-magazin')+'/',items)])
+ jobs.push(['https://'+prefix+'proshoper.ru/actions/'+(i?slug:'magnit-magazin')+(prefix?'/':'/moskva/'),t=>promo(t,'https://'+prefix+'proshoper.ru/actions/'+(i?slug:'magnit-magazin')+(prefix?'/':'/moskva/'),items,city)])
  for(let g of group){
  if(i===5&&!['delikatesy-i-vetchina','sous','produkty-bystrogo-prigotovleniya','farsh-i-polufabrikaty','muka-smesi-dlya-vypechki','hleb','hlopya-myusli-kashi','rybnye-konservy'].includes(g)||g==='yabloki'&&![2,3].includes(i)||g==='ovoshchi'&&i<3)continue
- let url='https://nn.shopoclick.ru/magazin/'+slug+'/'+g
- jobs.push([url,t=>shop(t,url,g,items)])}}
+ let url='https://'+prefix+'shopoclick.ru/magazin/'+slug+'/'+g
+ jobs.push([url,t=>shop(t,url,g,items,loc)])}}}
  let failures=0
  async function worker(){while(jobs.length){
  let [url,parse]=jobs.shift()
  try{let r=await fetch(url,{signal:AbortSignal.timeout(12000),redirect:'error'});if(r.ok)parse(await r.text());else failures++}catch{failures++}
  await new Promise(r=>setTimeout(r,350))}}
  await Promise.all([worker(),worker(),worker(),worker()])
- for(let n of networks){
- console.log(n,Object.keys(fresh[n]).join(', '))
- if(data.version===4&&data.day===day())fresh[n]={...data.items[n],...fresh[n]}
- }
- if(!Object.values(fresh).some(o=>Object.keys(o).length))throw Error('Нет действующих цен')
- data={version:4,day:day(),at:Date.now(),items:fresh,failures}
- fs.writeFileSync(cache+'.tmp','window.NN='+JSON.stringify(data).replaceAll('<','\\u003c'));fs.renameSync(cache+'.tmp',cache)
+ for(let [city,fresh] of Object.entries(cities))for(let n of networks){
+ let old=data.cities?.[city]?.[n]||(city==='Нижний Новгород'?data.items?.[n]:null)||{}
+ for(let [k,v] of Object.entries(old))if(!fresh[n][k]&&v.until>=(v.url.includes('proshoper')?day():yesterday))fresh[n][k]=v
+ console.log(city,n,Object.keys(fresh[n]).length)}
+ if(!Object.values(cities).some(c=>Object.values(c).some(o=>Object.keys(o).length)))throw Error('Нет цен')
+ data={version:5,day:day(),at:Date.now(),cities,failures}
+ fs.writeFileSync(cache,'window.NN='+JSON.stringify(data).replaceAll('<','\\u003c'))
+ fs.writeFileSync(path.join(dir,'public','prices.json'),JSON.stringify(data))
 }
+update()
 
-update().then(()=>{fs.writeFileSync(path.join(dir,'public','prices.json'),JSON.stringify(data))})
